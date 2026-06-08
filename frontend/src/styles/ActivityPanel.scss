@@ -1,0 +1,112 @@
+.activity-panel-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: rgba(0, 0, 0, 0.5);
+  display: flex;
+  justify-content: flex-end;
+  z-index: 1000;
+
+  .activity-panel {
+    background-color: white;
+    width: 100%;
+    max-width: 400px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    box-shadow: -2px 0 8px rgba(0, 0, 0, 0.15);
+
+    .panel-header {
+      padding: 20px;
+      border-bottom: 1px solid #eee;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+
+      h3 {
+        color: #333;
+        font-size: 18px;
+        margin: 0;
+      }
+
+      .close-btn {
+        background: none;
+        border: none;
+        font-size: 24px;
+        cursor: pointer;
+        color: #999;
+        padding: 0;
+        width: 30px;
+        height: 30px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+
+        &:hover {
+          color: #333;
+        }
+      }
+    }
+
+    .activities-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 0;
+
+      .activity-item {
+        display: flex;
+        gap: 12px;
+        padding: 15px 20px;
+        border-bottom: 1px solid #f0f0f0;
+        transition: background-color 0.2s;
+
+        &:hover {
+          background-color: #f9f9f9;
+        }
+
+        .activity-icon {
+          font-size: 20px;
+          flex-shrink: 0;
+        }
+
+        .activity-details {
+          flex: 1;
+          min-width: 0;
+
+          .activity-action {
+            color: #333;
+            font-weight: 600;
+            font-size: 13px;
+            margin: 0 0 4px 0;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+          }
+
+          .activity-resource {
+            color: #666;
+            font-size: 13px;
+            margin: 0 0 4px 0;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+
+          .activity-time {
+            color: #999;
+            font-size: 12px;
+            margin: 0;
+          }
+        }
+      }
+
+      .no-activities {
+        text-align: center;
+        padding: 30px 20px;
+        color: #999;
+        font-size: 14px;
+      }
+    }
+  }
+}

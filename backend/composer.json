@@ -1,0 +1,16 @@
+{
+    "name": "cloud-file-storage/backend",
+    "description": "Cloud File Storage API",
+    "type": "project",
+    "require": {
+        "php": ">=7.4",
+        "vlucas/phpdotenv": "^5.4",
+        "firebase/php-jwt": "^6.4",
+        "google/apiclient": "^2.13"
+    },
+    "autoload": {
+        "psr-4": {
+            "CloudFileStorage\\": "src/"
+        }
+    }
+}
