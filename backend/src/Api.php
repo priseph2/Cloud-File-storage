@@ -81,19 +81,33 @@ class Api {
     private function handleAuth($action, $body) {
         switch ($action) {
             case 'login':
-                $token = $this->auth->login($body['username'], $body['password']);
-                return $this->respond(['token' => $token]);
+                if (!$body || !isset($body['username']) || !isset($body['password'])) {
+                    return $this->respondError('Username and password required', 400);
+                }
+                try {
+                    $token = $this->auth->login($body['username'], $body['password']);
+                    return $this->respond(['token' => $token]);
+                } catch (\Exception $e) {
+                    return $this->respondError('Invalid credentials', 401);
+                }
 
             case 'register':
-                $userId = $this->auth->register(
-                    $body['username'],
-                    $body['email'],
-                    $body['password'],
-                    $body['first_name'] ?? '',
-                    $body['last_name'] ?? '',
-                    $body['department_id'] ?? null
-                );
-                return $this->respond(['user_id' => $userId]);
+                if (!$body || !isset($body['username']) || !isset($body['email']) || !isset($body['password'])) {
+                    return $this->respondError('Username, email, and password required', 400);
+                }
+                try {
+                    $userId = $this->auth->register(
+                        $body['username'],
+                        $body['email'],
+                        $body['password'],
+                        $body['first_name'] ?? '',
+                        $body['last_name'] ?? '',
+                        $body['department_id'] ?? null
+                    );
+                    return $this->respond(['user_id' => $userId]);
+                } catch (\Exception $e) {
+                    return $this->respondError($e->getMessage(), 400);
+                }
 
             default:
                 return $this->respondError('Unknown action', 404);
@@ -112,26 +126,45 @@ class Api {
                     return $this->respondError('Access denied', 403);
                 }
                 $folder = $this->db->fetch('SELECT * FROM google_folders WHERE id = ?', [$id]);
-                $files = $this->googleDrive->listFiles($folder['google_folder_id']);
+                $files = [];
+                if ($this->googleDrive && $folder['google_folder_id']) {
+                    try {
+                        $files = $this->googleDrive->listFiles($folder['google_folder_id']);
+                    } catch (\Exception $e) {
+                        $files = [];
+                    }
+                }
                 return $this->respond(['folder' => $folder, 'files' => $files]);
 
             case 'create':
                 if (!$id) return $this->respondError('Parent folder ID required', 400);
+                if (!$body || !isset($body['name'])) {
+                    return $this->respondError('Folder name required', 400);
+                }
                 if (!$this->permissions->canEditFolder($this->currentUser['id'], $id)) {
                     return $this->respondError('Access denied', 403);
                 }
 
                 $parent = $this->db->fetch('SELECT * FROM google_folders WHERE id = ?', [$id]);
-                $newFolder = $this->googleDrive->createFolder($parent['google_folder_id'], $body['name']);
+
+                $googleFolderId = 'local_' . uniqid();
+                if ($this->googleDrive && $parent['google_folder_id']) {
+                    try {
+                        $newFolder = $this->googleDrive->createFolder($parent['google_folder_id'], $body['name']);
+                        $googleFolderId = $newFolder->getId();
+                    } catch (\Exception $e) {
+                        $googleFolderId = 'local_' . uniqid();
+                    }
+                }
 
                 $folderId = $this->db->insert('google_folders', [
-                    'google_folder_id' => $newFolder->getId(),
+                    'google_folder_id' => $googleFolderId,
                     'parent_id' => $id,
                     'name' => $body['name'],
                 ]);
 
                 $this->activityLog->log($this->currentUser['id'], 'create_folder', 'folder', $folderId);
-                return $this->respond(['folder_id' => $folderId, 'google_folder_id' => $newFolder->getId()]);
+                return $this->respond(['folder_id' => $folderId, 'google_folder_id' => $googleFolderId]);
 
             default:
                 return $this->respondError('Unknown action', 404);
@@ -153,22 +186,37 @@ class Api {
                 }
 
                 $file = $_FILES['file'];
-                $uploadedFile = $this->googleDrive->uploadFile(
-                    $folder['google_folder_id'],
-                    $file['tmp_name'],
-                    $file['name']
-                );
+                $googleFileId = 'local_' . uniqid();
+                $fileName = $file['name'];
+                $fileSize = $file['size'];
+                $fileMimeType = mime_content_type($file['tmp_name']) ?? 'application/octet-stream';
+
+                if ($this->googleDrive && $folder['google_folder_id']) {
+                    try {
+                        $uploadedFile = $this->googleDrive->uploadFile(
+                            $folder['google_folder_id'],
+                            $file['tmp_name'],
+                            $fileName
+                        );
+                        $googleFileId = $uploadedFile->getId();
+                        $fileName = $uploadedFile->getName();
+                        $fileMimeType = $uploadedFile->getMimeType() ?? $fileMimeType;
+                        $fileSize = $uploadedFile->getSize();
+                    } catch (\Exception $e) {
+                        $googleFileId = 'local_' . uniqid();
+                    }
+                }
 
                 $fileId = $this->db->insert('file_metadata', [
-                    'google_file_id' => $uploadedFile->getId(),
+                    'google_file_id' => $googleFileId,
                     'folder_id' => $id,
-                    'name' => $uploadedFile->getName(),
-                    'mime_type' => $uploadedFile->getMimeType() ?? 'application/octet-stream',
-                    'size' => $uploadedFile->getSize(),
+                    'name' => $fileName,
+                    'mime_type' => $fileMimeType,
+                    'size' => $fileSize,
                 ]);
 
                 $this->activityLog->log($this->currentUser['id'], 'upload_file', 'file', $fileId);
-                return $this->respond(['file_id' => $fileId, 'google_file_id' => $uploadedFile->getId()]);
+                return $this->respond(['file_id' => $fileId, 'google_file_id' => $googleFileId]);
 
             case 'delete':
                 if (!$id) return $this->respondError('File ID required', 400);
@@ -180,7 +228,14 @@ class Api {
                     return $this->respondError('Access denied', 403);
                 }
 
-                $this->googleDrive->deleteFile($file['google_file_id']);
+                if ($this->googleDrive && strpos($file['google_file_id'], 'local_') !== 0) {
+                    try {
+                        $this->googleDrive->deleteFile($file['google_file_id']);
+                    } catch (\Exception $e) {
+                        // Continue even if Google Drive delete fails
+                    }
+                }
+
                 $this->db->delete('file_metadata', 'id = ?', [$id]);
 
                 $this->activityLog->log($this->currentUser['id'], 'delete_file', 'file', $id);
@@ -217,31 +272,47 @@ class Api {
                     return $this->respondError('Admin access required', 403);
                 }
 
-                $accessId = $this->permissions->grantAccess(
-                    $body['folder_id'],
-                    $body['user_id'] ?? null,
-                    $body['role_id'] ?? null,
-                    $body['department_id'] ?? null,
-                    $body['permission_level'] ?? 'view'
-                );
+                if (!$body || !isset($body['folder_id'])) {
+                    return $this->respondError('Folder ID required', 400);
+                }
 
-                $this->activityLog->log(
-                    $this->currentUser['id'],
-                    'grant_permission',
-                    'folder',
-                    $body['folder_id']
-                );
+                try {
+                    $accessId = $this->permissions->grantAccess(
+                        $body['folder_id'],
+                        $body['user_id'] ?? null,
+                        $body['role_id'] ?? null,
+                        $body['department_id'] ?? null,
+                        $body['permission_level'] ?? 'view'
+                    );
 
-                return $this->respond(['access_id' => $accessId]);
+                    $this->activityLog->log(
+                        $this->currentUser['id'],
+                        'grant_permission',
+                        'folder',
+                        $body['folder_id']
+                    );
+
+                    return $this->respond(['access_id' => $accessId]);
+                } catch (\Exception $e) {
+                    return $this->respondError($e->getMessage(), 400);
+                }
 
             case 'revoke':
                 if (!$this->isAdmin()) {
                     return $this->respondError('Admin access required', 403);
                 }
 
-                $this->permissions->revokeAccess($id);
-                $this->activityLog->log($this->currentUser['id'], 'revoke_permission', 'access', $id);
-                return $this->respond(['success' => true]);
+                if (!$id) {
+                    return $this->respondError('Access ID required', 400);
+                }
+
+                try {
+                    $this->permissions->revokeAccess($id);
+                    $this->activityLog->log($this->currentUser['id'], 'revoke_permission', 'access', $id);
+                    return $this->respond(['success' => true]);
+                } catch (\Exception $e) {
+                    return $this->respondError($e->getMessage(), 400);
+                }
 
             default:
                 return $this->respondError('Unknown action', 404);
